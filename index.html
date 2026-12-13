@@ -299,15 +299,40 @@ table.lista { width: 100%; border-collapse: collapse; font-size: 15px; }
 /* Pestañas */
 .tabs {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
   background: var(--papel); border-top: 1px solid var(--renglon);
 }
 .tabs button {
-  height: 52px; border: 0; background: transparent; font-size: 14px; font-weight: 600; color: var(--tinta-2);
+  height: 52px; padding: 0 2px; border: 0; background: transparent; font-size: 13px; font-weight: 600; color: var(--tinta-2);
   border-radius: 10px;
 }
 .tabs button.on { color: var(--tinta); background: var(--renglon); }
+
+/* Recordatorios */
+.recs { list-style: none; margin: 0; padding: 0; }
+.rec { padding: 14px 0; border-bottom: 1px solid var(--renglon); }
+.rec.inactivo { opacity: .6; }
+.rec-cab { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.rec-tit { font: 650 18px/1.25 var(--display); min-width: 0; overflow-wrap: anywhere; }
+.rec-cuando { flex: none; font-size: 14px; font-weight: 700; color: var(--tinta-2); text-align: right; }
+.rec-cuando.hoy { color: var(--mostaza); }
+.rec-cuando.vencido { color: var(--error); }
+.rec-det { margin: 2px 0 0; font-size: 14px; color: var(--tinta-2); }
+.rec-nota { margin: 4px 0 0; font-size: 15px; }
+.rec-acc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.rec-acc button { height: 36px; padding: 0 12px; border: 1px solid var(--renglon); border-radius: 9px; background: transparent; font-size: 14px; font-weight: 600; color: var(--tinta-2); }
+.rec-acc button.peligro { color: var(--error); }
+.rec-form { padding: 14px; margin: 10px 0; border: 1px solid var(--renglon); border-radius: 12px; background: var(--campo); }
+.rec-form .campo input, .rec-form .campo select {
+  width: 100%; height: 46px; padding: 0 12px; border: 1px solid var(--renglon); border-radius: 10px;
+  background: var(--papel); font-size: 17px; outline: none;
+}
+.rec-form .fila { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rec-form .acciones { display: flex; gap: 10px; margin-top: 6px; }
+.rec-form .acciones .primario { flex: 1; }
+.rec-form .acciones .secundario { height: 50px; padding: 0 18px; border: 1px solid var(--renglon); border-radius: 12px; background: transparent; font-weight: 600; }
+.rec-sep { margin: 18px 0 0; font-size: 13px; font-weight: 700; color: var(--tinta-2); text-transform: uppercase; letter-spacing: .04em; }
 </style>
 </head>
 <body>
@@ -323,13 +348,14 @@ table.lista { width: 100%; border-collapse: collapse; font-size: 15px; }
 <nav class="tabs" aria-label="Secciones">
   <button data-tab="mes" class="on">Mes</button>
   <button data-tab="ahorro">Ahorro</button>
+  <button data-tab="recordatorios">Recordar</button>
   <button data-tab="historial">Historial</button>
   <button data-tab="ajustes">Ajustes</button>
 </nav>
 
 <script>
 'use strict';
-const VERSION = '1.5';
+const VERSION = '1.6';
 
 /* ---------- Almacenamiento local ---------- */
 const LS = { cfg: 'fz_cfg', data: 'fz_data', cola: 'fz_cola' };
@@ -347,7 +373,7 @@ function vacio() {
       { concepto: 'Luz', repite: false }, { concepto: 'Gas', repite: false },
       { concepto: 'Agua', repite: false }, { concepto: 'Internet', repite: true },
     ],
-    meses: [], gastos: [], ahorros: [], iol: null, bitso: null,
+    meses: [], gastos: [], ahorros: [], recordatorios: [], iol: null, bitso: null,
   };
 }
 function normalizar(d) {
@@ -359,6 +385,7 @@ function normalizar(d) {
     meses: Array.isArray(d.meses) ? d.meses : [],
     gastos: Array.isArray(d.gastos) ? d.gastos : [],
     ahorros: Array.isArray(d.ahorros) ? d.ahorros : (d.meses ? null : []),
+    recordatorios: Array.isArray(d.recordatorios) ? d.recordatorios : [],
     iol: d.iol && typeof d.iol === 'object' ? d.iol : null,
     bitso: d.bitso && typeof d.bitso === 'object' ? d.bitso : null,
   };
@@ -367,7 +394,7 @@ function normalizar(d) {
 let cfg = Object.assign({ url: '', token: '', yo: 1 }, store.get(LS.cfg, {}));
 let data = normalizar(store.get(LS.data, null));
 let cola = store.get(LS.cola, []);
-const ui = { tab: 'mes', mes: mesActual(), pendienteRender: false, estado: 'idle', error: '', borrador: {}, iolActualizando: false, bitsoActualizando: false };
+const ui = { recEdit: null, recBorrador: null, tab: 'mes', mes: mesActual(), pendienteRender: false, estado: 'idle', error: '', borrador: {}, iolActualizando: false, bitsoActualizando: false };
 
 /* ---------- Fechas y números ---------- */
 const NOMBRES_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -480,6 +507,13 @@ function aplicarLocal(op) {
     }
     case 'delAhorro': data.ahorros = (data.ahorros || []).filter(a => a.id !== op.id); break;
     case 'config': data.config = Object.assign({}, data.config, op.d); break;
+    case 'recordatorio': {
+      if (!data.recordatorios) data.recordatorios = [];
+      const i = data.recordatorios.findIndex(x => x.id === op.d.id);
+      if (i < 0) data.recordatorios.push(Object.assign({}, op.d)); else data.recordatorios[i] = Object.assign({}, data.recordatorios[i], op.d);
+      break;
+    }
+    case 'delRecordatorio': data.recordatorios = (data.recordatorios || []).filter(r => r.id !== op.id); break;
   }
 }
 function claveOp(op) {
@@ -490,6 +524,8 @@ function claveOp(op) {
     case 'delMes': return 'dm:' + op.mes;
     case 'ahorro': return 'a:' + op.d.id;
     case 'delAhorro': return 'da:' + op.id;
+    case 'recordatorio': return 'r:' + op.d.id;
+    case 'delRecordatorio': return 'r:' + op.id;
     default: return op.t;
   }
 }
@@ -577,9 +613,9 @@ function render() {
   const titulo = document.getElementById('titulo');
   const conFlechas = ui.tab === 'mes';
   barra.querySelectorAll('.nav').forEach(b => b.classList.toggle('oculto', !conFlechas));
-  titulo.textContent = conFlechas ? nombreMes(ui.mes) : { ahorro: 'Ahorro', historial: 'Historial', ajustes: 'Ajustes' }[ui.tab];
+  titulo.textContent = conFlechas ? nombreMes(ui.mes) : { ahorro: 'Ahorro', recordatorios: 'Recordatorios', historial: 'Historial', ajustes: 'Ajustes' }[ui.tab];
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
-  const html = { mes: vistaMes, ahorro: vistaAhorro, historial: vistaHistorial, ajustes: vistaAjustes }[ui.tab]();
+  const html = { mes: vistaMes, ahorro: vistaAhorro, recordatorios: vistaRecordatorios, historial: vistaHistorial, ajustes: vistaAjustes }[ui.tab]();
   vista.innerHTML = html;
   pintarEstado();
 }
@@ -840,6 +876,78 @@ function vistaAhorro() {
   </section>`;
 }
 
+/* ---------- Recordatorios (independiente de los gastos) ---------- */
+const REP_PRESETS = [[0, 'Una sola vez'], [1, 'Todos los meses'], [3, 'Cada 3 meses (trimestral)'], [4, 'Cada 4 meses (cuatrimestral)'], [12, 'Todos los años']];
+function hoyISO() { const d = new Date(); return d.getFullYear() + '-' + dos(d.getMonth() + 1) + '-' + dos(d.getDate()); }
+function diaN(iso) { const p = String(iso).split('-').map(Number); return Date.UTC(p[0], p[1] - 1, p[2]) / 86400000; }
+function fechaLinda(iso) {
+  if (!iso) return 'Sin fecha';
+  const p = iso.split('-').map(Number);
+  const d = new Date(p[0], p[1] - 1, p[2]);
+  return ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'][d.getDay()] + ' ' + p[2] + ' de ' + NOMBRES_MES[p[1] - 1] + (p[0] !== new Date().getFullYear() ? ' de ' + p[0] : '');
+}
+function textoRepite(n) {
+  n = Number(n) || 0;
+  const pre = REP_PRESETS.find(x => x[0] === n);
+  return pre ? pre[1] : 'Cada ' + n + ' meses';
+}
+function cuandoRec(r) {
+  if (!r.fecha) return ['', ''];
+  const d = diaN(r.fecha) - diaN(hoyISO());
+  if (d === 0) return ['Hoy', 'hoy'];
+  if (d === 1) return ['Mañana', ''];
+  if (d > 1) return ['En ' + d + ' días', ''];
+  return ['Venció hace ' + (-d) + (d === -1 ? ' día' : ' días'), 'vencido'];
+}
+function recOrdenados() {
+  const peso = r => (r.estado === 'activo' ? 0 : r.estado === 'pausado' ? 1 : 2);
+  return (data.recordatorios || []).slice().sort((a, b) => (peso(a) - peso(b)) || String(a.fecha || '9999').localeCompare(String(b.fecha || '9999')) || cmpTxt(a.titulo, b.titulo));
+}
+function htmlRecForm(b) {
+  const esPreset = REP_PRESETS.some(x => x[0] === Number(b.cada));
+  const sel = (esPreset && !b.cadaOtro) ? Number(b.cada) : 'otro';
+  const opts = REP_PRESETS.map(x => `<option value="${x[0]}" ${sel === x[0] ? 'selected' : ''}>${x[1]}</option>`).join('')
+    + `<option value="otro" ${sel === 'otro' ? 'selected' : ''}>Otra cantidad de meses…</option>`;
+  return `<div class="rec-form" data-rid="${esc(b.id)}">
+    <label class="campo"><span>Qué hay que recordar</span><input type="text" data-rec="titulo" value="${esc(b.titulo)}" placeholder="Ej.: Pagar el seguro" autocomplete="off"></label>
+    <label class="campo"><span>Nota (opcional)</span><input type="text" data-rec="nota" value="${esc(b.nota)}" placeholder="Ej.: transferir antes de las 15" autocomplete="off"></label>
+    <div class="fila">
+      <label class="campo"><span>Fecha</span><input type="date" data-rec="fecha" value="${esc(b.fecha)}"></label>
+      <label class="campo"><span>Hora (opcional)</span><input type="time" data-rec="hora" value="${esc(b.hora)}"></label>
+    </div>
+    <label class="campo"><span>Se repite</span><select data-rec="cadaSel">${opts}</select></label>
+    ${sel === 'otro' ? `<label class="campo"><span>Cada cuántos meses</span><input type="text" inputmode="numeric" data-rec="cada" value="${esc(b.cada || '')}" placeholder="Ej.: 2"></label>` : ''}
+    <label class="campo"><span>Avisar cuántos días antes (separados por coma)</span><input type="text" data-rec="aviso" value="${esc(b.aviso)}" placeholder="2,0" autocomplete="off"></label>
+    <p class="ayuda">Con 2,0 el mail llega dos días antes y el mismo día, a las 12. El mail le llega a los dos.</p>
+    <div class="acciones"><button class="primario" data-act="guardarRec">Guardar</button><button class="secundario" data-act="cancelarRec">Cancelar</button></div>
+  </div>`;
+}
+function htmlRecItem(r) {
+  const [cuando, cls] = r.estado === 'activo' ? cuandoRec(r) : [r.estado === 'pausado' ? 'Pausado' : 'Hecho', ''];
+  const det = [fechaLinda(r.fecha) + (r.hora ? ' · ' + r.hora : ''), textoRepite(r.cada), r.aviso ? 'Avisa: ' + r.aviso + ' días antes' : ''].filter(Boolean).join(' · ');
+  const acc = r.estado === 'activo'
+    ? `<button data-act="editRec">Editar</button><button data-act="pausarRec">Pausar</button><button data-act="hechoRec">Hecho</button>`
+    : `<button data-act="editRec">Editar</button><button data-act="activarRec">Reactivar</button>`;
+  return `<li class="rec ${r.estado !== 'activo' ? 'inactivo' : ''}" data-rid="${esc(r.id)}">
+    <div class="rec-cab"><span class="rec-tit">${esc(r.titulo || 'Sin título')}</span><span class="rec-cuando ${cls}">${esc(cuando)}</span></div>
+    <p class="rec-det">${esc(det)}</p>
+    ${r.nota ? `<p class="rec-nota">${esc(r.nota)}</p>` : ''}
+    <div class="rec-acc">${acc}<button class="peligro" data-act="delRec">Borrar</button></div>
+  </li>`;
+}
+function vistaRecordatorios() {
+  const lista = recOrdenados();
+  const b = ui.recBorrador;
+  const nuevo = b && !lista.some(r => r.id === b.id);
+  const items = lista.map(r => (b && ui.recEdit === r.id) ? `<li>${htmlRecForm(b)}</li>` : htmlRecItem(r)).join('');
+  return avisoConexion() + `
+  <section class="bloque">
+    <p class="ayuda">Avisos por mail a los dos, a las 12 del mediodía. Cada uno se puede repetir o ser de una sola fecha. No dependen de los gastos.</p>
+    ${nuevo ? htmlRecForm(b) : '<button class="primario" data-act="addRec">Agregar recordatorio</button>'}
+    ${lista.length ? `<ul class="recs">${items}</ul>` : (nuevo ? '' : '<p class="nota">Todavía no hay recordatorios.</p>')}
+  </section>`;
+}
+
 function vistaHistorial() {
   const meses = data.meses.slice().sort((a, b) => (a.mes < b.mes ? 1 : -1));
   if (!meses.length) {
@@ -914,8 +1022,21 @@ function refrescarVivo() {
 }
 
 /* ---------- Eventos ---------- */
+function recDeForm(t) {
+  const b = ui.recBorrador; if (!b) return false;
+  const k = t.dataset.rec;
+  if (k === 'cadaSel') {
+    if (t.value === 'otro') { b.cada = b.cada && !REP_PRESETS.some(x => x[0] === Number(b.cada)) ? b.cada : ''; b.cadaOtro = true; }
+    else { b.cada = Number(t.value); b.cadaOtro = false; }
+    render();
+    return true;
+  }
+  b[k] = k === 'cada' ? (leerNum(t.value) || '') : t.value;
+  return true;
+}
 vista.addEventListener('input', e => {
   const t = e.target;
+  if (t.dataset.rec) { recDeForm(t); return; }
   if (t.id === 'cfgUrl') { ui.borrador.url = t.value; return; }
   if (t.id === 'cfgToken') { ui.borrador.token = t.value; return; }
   if (t.dataset.mes) {
@@ -934,6 +1055,7 @@ vista.addEventListener('input', e => {
 
 vista.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.rec) { recDeForm(t); return; }
   if (t.dataset.mes) {
     const r = getMes(ui.mes); if (!r) return;
     const v = leerNum(t.value);
@@ -1086,6 +1208,45 @@ document.addEventListener('click', e => {
       render();
       const items = vista.querySelectorAll('.plantilla input[type=text]');
       if (items.length) items[items.length - 1].focus();
+      break;
+    }
+    case 'addRec': {
+      ui.recBorrador = { id: uid(), titulo: '', nota: '', cada: 0, fecha: hoyISO(), hora: '', aviso: '2,0', estado: 'activo' };
+      ui.recEdit = null;
+      render();
+      const el = vista.querySelector('.rec-form [data-rec="titulo"]');
+      if (el) el.focus();
+      break;
+    }
+    case 'editRec': {
+      const r = (data.recordatorios || []).find(x => x.id === b.closest('[data-rid]').dataset.rid); if (!r) return;
+      ui.recBorrador = Object.assign({}, r); ui.recEdit = r.id;
+      render();
+      break;
+    }
+    case 'cancelarRec': ui.recBorrador = null; ui.recEdit = null; render(); break;
+    case 'guardarRec': {
+      const r = ui.recBorrador; if (!r) return;
+      if (!String(r.titulo).trim()) { alert('Ponele un título al recordatorio.'); return; }
+      if (!r.fecha) { alert('Falta la fecha.'); return; }
+      const cada = Number(r.cada) > 0 ? Math.round(Number(r.cada)) : 0;
+      encolar({ t: 'recordatorio', d: { id: r.id, titulo: String(r.titulo).trim(), nota: String(r.nota || '').trim(), cada, fecha: r.fecha, hora: r.hora || '', aviso: String(r.aviso || '').trim() || '0', estado: r.estado || 'activo' } });
+      ui.recBorrador = null; ui.recEdit = null;
+      render();
+      break;
+    }
+    case 'pausarRec': case 'hechoRec': case 'activarRec': {
+      const r = (data.recordatorios || []).find(x => x.id === b.closest('[data-rid]').dataset.rid); if (!r) return;
+      const estado = act === 'pausarRec' ? 'pausado' : act === 'hechoRec' ? 'hecho' : 'activo';
+      encolar({ t: 'recordatorio', d: Object.assign({}, r, { estado }) });
+      render();
+      break;
+    }
+    case 'delRec': {
+      const r = (data.recordatorios || []).find(x => x.id === b.closest('[data-rid]').dataset.rid); if (!r) return;
+      if (!confirm(`¿Borrar "${r.titulo || 'este recordatorio'}"?`)) return;
+      encolar({ t: 'delRecordatorio', id: r.id });
+      render();
       break;
     }
     case 'delConcepto': {
