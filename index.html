@@ -355,7 +355,7 @@ table.lista { width: 100%; border-collapse: collapse; font-size: 15px; }
 
 <script>
 'use strict';
-const VERSION = '1.6';
+const VERSION = '1.6.1';
 
 /* ---------- Almacenamiento local ---------- */
 const LS = { cfg: 'fz_cfg', data: 'fz_data', cola: 'fz_cola' };
@@ -899,6 +899,12 @@ function cuandoRec(r) {
   if (d > 1) return ['En ' + d + ' días', ''];
   return ['Venció hace ' + (-d) + (d === -1 ? ' día' : ' días'), 'vencido'];
 }
+function sumarMesesISO(iso, n) {
+  const p = iso.split('-').map(Number);
+  const t = p[0] * 12 + (p[1] - 1) + n, y = Math.floor(t / 12), m = t % 12 + 1;
+  const d = Math.min(p[2], new Date(y, m, 0).getDate());
+  return y + '-' + dos(m) + '-' + dos(d);
+}
 function recOrdenados() {
   const peso = r => (r.estado === 'activo' ? 0 : r.estado === 'pausado' ? 1 : 2);
   return (data.recordatorios || []).slice().sort((a, b) => (peso(a) - peso(b)) || String(a.fecha || '9999').localeCompare(String(b.fecha || '9999')) || cmpTxt(a.titulo, b.titulo));
@@ -926,7 +932,7 @@ function htmlRecItem(r) {
   const [cuando, cls] = r.estado === 'activo' ? cuandoRec(r) : [r.estado === 'pausado' ? 'Pausado' : 'Hecho', ''];
   const det = [fechaLinda(r.fecha) + (r.hora ? ' · ' + r.hora : ''), textoRepite(r.cada), r.aviso ? 'Avisa: ' + r.aviso + ' días antes' : ''].filter(Boolean).join(' · ');
   const acc = r.estado === 'activo'
-    ? `<button data-act="editRec">Editar</button><button data-act="pausarRec">Pausar</button><button data-act="hechoRec">Hecho</button>`
+    ? `<button data-act="editRec">Editar</button><button data-act="pausarRec">Pausar</button><button data-act="hechoRec">${r.cada > 0 ? 'Hecho, pasar al próximo' : 'Hecho'}</button>`
     : `<button data-act="editRec">Editar</button><button data-act="activarRec">Reactivar</button>`;
   return `<li class="rec ${r.estado !== 'activo' ? 'inactivo' : ''}" data-rid="${esc(r.id)}">
     <div class="rec-cab"><span class="rec-tit">${esc(r.titulo || 'Sin título')}</span><span class="rec-cuando ${cls}">${esc(cuando)}</span></div>
@@ -1237,8 +1243,15 @@ document.addEventListener('click', e => {
     }
     case 'pausarRec': case 'hechoRec': case 'activarRec': {
       const r = (data.recordatorios || []).find(x => x.id === b.closest('[data-rid]').dataset.rid); if (!r) return;
-      const estado = act === 'pausarRec' ? 'pausado' : act === 'hechoRec' ? 'hecho' : 'activo';
-      encolar({ t: 'recordatorio', d: Object.assign({}, r, { estado }) });
+      const estado = act === 'pausarRec' ? 'pausado' : act === 'hechoRec' && !(r.cada > 0) ? 'hecho' : 'activo';
+      const d = Object.assign({}, r, { estado });
+      if (act === 'hechoRec' && r.cada > 0 && r.fecha) {
+        // Repetitivo: "hecho" pasa al próximo, no lo apaga.
+        let f = sumarMesesISO(r.fecha, r.cada);
+        while (diaN(f) <= diaN(hoyISO())) f = sumarMesesISO(f, r.cada);
+        d.fecha = f;
+      }
+      encolar({ t: 'recordatorio', d });
       render();
       break;
     }
